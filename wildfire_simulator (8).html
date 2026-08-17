@@ -1,0 +1,1331 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Simulateur de Feux de Forêt 3D</title>
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;background:#000;font-family:'Segoe UI',Arial,sans-serif;color:#fff;}
+  #canvas-container{position:absolute;top:0;left:0;width:100%;height:100%;}
+  .panel{position:absolute;background:rgba(20,15,10,0.55);backdrop-filter:blur(10px);border:1px solid rgba(255,150,50,0.25);border-radius:12px;padding:14px 16px;box-shadow:0 4px 20px rgba(0,0,0,0.4);}
+  #hud{top:14px;left:14px;width:280px;}
+  #hud h1{font-size:15px;margin:0 0 10px;letter-spacing:1px;color:#ffb066;text-transform:uppercase;}
+  .stat{display:flex;justify-content:space-between;font-size:12px;margin:4px 0;color:#ddd;}
+  .stat b{color:#fff;}
+  #controls{bottom:14px;left:14px;width:280px;}
+  .ctrl-row{margin:8px 0;}
+  .ctrl-row label{display:flex;justify-content:space-between;font-size:11px;color:#ccc;margin-bottom:3px;}
+  input[type=range]{width:100%;accent-color:#ff8c3d;}
+  #minimap-wrap{bottom:14px;right:14px;padding:8px;}
+  #minimap{border-radius:8px;display:block;}
+  #phase-badge{top:14px;right:14px;padding:8px 18px;font-size:13px;font-weight:600;letter-spacing:1px;text-transform:uppercase;border-radius:20px;}
+  #intensity-bar-wrap{position:absolute;top:70px;right:14px;width:180px;padding:10px 14px;}
+  #intensity-bar{height:10px;border-radius:5px;background:#333;overflow:hidden;margin-top:6px;}
+  #intensity-fill{height:100%;width:0%;background:linear-gradient(90deg,#ffd23f,#ff8c3d,#ff3d3d);transition:width .3s;}
+  #endscreen{position:absolute;inset:0;background:rgba(10,5,0,0.88);display:none;align-items:center;justify-content:center;flex-direction:column;z-index:20;}
+  #endscreen h2{font-size:34px;color:#ff8c3d;margin-bottom:20px;}
+  #endscreen .stat{font-size:16px;width:320px;}
+  #endscreen button{margin-top:24px;padding:10px 28px;font-size:14px;background:#ff8c3d;border:none;border-radius:8px;color:#1a0f00;font-weight:700;cursor:pointer;}
+  #endscreen button:hover{background:#ffa763;}
+  button.btn{background:rgba(255,140,60,0.2);border:1px solid rgba(255,150,50,0.4);color:#fff;padding:6px 10px;border-radius:6px;font-size:11px;cursor:pointer;margin-top:6px;width:100%;}
+  button.btn:hover{background:rgba(255,140,60,0.35);}
+  #legend{font-size:10px;color:#aaa;margin-top:8px;line-height:1.5;}
+  #legend span{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:middle;}
+</style>
+</head>
+<body>
+<div id="canvas-container"></div>
+
+<div class="panel" id="hud">
+  <h1>🔥 Feu — État</h1>
+  <div class="stat">Phase <b id="stat-phase">Ignition</b></div>
+  <div class="stat">Surface brûlée <b id="stat-area">0,0 ha</b></div>
+  <div class="stat">Structures détruites <b id="stat-structures">0</b></div>
+  <div class="stat">Foyers secondaires <b id="stat-spots">0</b></div>
+  <div class="stat">Durée <b id="stat-time">00:00</b></div>
+  <div class="stat">Combustible restant <b id="stat-fuel">100%</b></div>
+</div>
+
+<div id="phase-badge" class="panel">IGNITION</div>
+
+<div class="panel" id="intensity-bar-wrap">
+  <div class="stat">Intensité (Byram) <b id="stat-intensity">0 kW/m</b></div>
+  <div id="intensity-bar"><div id="intensity-fill"></div></div>
+</div>
+
+<div class="panel" id="controls">
+  <h1 style="font-size:13px;margin-bottom:8px;color:#ffb066;">Contrôles</h1>
+  <div class="ctrl-row">
+    <label>Vent <span id="v-wind">18 km/h</span></label>
+    <input type="range" id="wind" min="0" max="90" value="18">
+  </div>
+  <div class="ctrl-row">
+    <label>Direction du vent <span id="v-dir">0° (N)</span></label>
+    <input type="range" id="dir" min="0" max="359" value="0">
+    <div style="display:flex;align-items:center;gap:10px;margin-top:6px;">
+      <canvas id="wind-compass" width="56" height="56"></canvas>
+      <span style="font-size:10px;color:#999;">Direction vers laquelle<br>le vent souffle</span>
+    </div>
+  </div>
+  <div class="ctrl-row">
+    <label>Humidité du combustible <span id="v-hum">30%</span></label>
+    <input type="range" id="hum" min="5" max="80" value="30">
+  </div>
+  <div class="ctrl-row">
+    <label>Pente locale <span id="v-slope">0%</span></label>
+    <input type="range" id="slope" min="-20" max="40" value="0">
+  </div>
+  <button class="btn" id="ignite-btn">🔥 Allumer un foyer (clic sur la carte)</button>
+  <button class="btn" id="water-btn">🛩️ Larguer un Canadair (clic sur la carte)</button>
+  <button class="btn" id="truck-btn">🚒 Envoyer un camion (clic sur la carte)</button>
+  <div class="stat" style="margin-top:6px;">Camions disponibles <b id="stat-trucks">6/6</b></div>
+  <div class="stat">Canadair <b id="stat-canadair">Disponible</b></div>
+  <div id="legend">
+    <span style="background:#2d5a27"></span>Forêt &nbsp;
+    <span style="background:#7a8c3a"></span>Broussaille &nbsp;
+    <span style="background:#c9b878"></span>Prairie<br>
+    <span style="background:#556070"></span>Urbain &nbsp;
+    <span style="background:#2a4d6e"></span>Eau &nbsp;
+    <span style="background:#1a1210"></span>Brûlé
+  </div>
+</div>
+
+<div class="panel" id="minimap-wrap">
+  <canvas id="minimap" width="180" height="180"></canvas>
+</div>
+
+<div id="endscreen">
+  <h2>Incendie éteint</h2>
+  <div class="stat">Intensité max <b id="end-intensity"></b></div>
+  <div class="stat">Surface brûlée <b id="end-area"></b></div>
+  <div class="stat">Structures détruites <b id="end-structures"></b></div>
+  <div class="stat">Durée totale <b id="end-time"></b></div>
+  <button onclick="location.reload()">Relancer</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.140.2/build/three.min.js"></script>
+<script>
+/* ============================================================
+   SIMULATEUR DE FEUX DE FORÊT 3D
+   Grille de combustible + propagation type Rothermel simplifiée
+   ============================================================ */
+
+// ---------- CONFIG GRILLE ----------
+const GRID_N = 96;          // cellules par côté
+const WORLD_SIZE = 480;     // taille monde en unités three.js
+const CELL = WORLD_SIZE / GRID_N;
+
+const FUEL = { NONE:0, GRASS:1, SHRUB:2, FOREST:3, URBAN:4, WATER:5, BURNED:6 };
+const FUEL_LOAD   = {1:0.6, 2:1.0, 3:1.6, 4:0.3, 5:0, 6:0};      // charge de combustible relative
+const FUEL_SPREAD = {1:1.4, 2:1.0, 3:0.75, 4:0.4, 5:0, 6:0};     // vitesse de base relative
+const FUEL_COLOR  = {
+  1:[0.79,0.72,0.47], 2:[0.48,0.55,0.23], 3:[0.18,0.35,0.15],
+  4:[0.33,0.38,0.44], 5:[0.16,0.30,0.43], 6:[0.10,0.07,0.06]
+};
+
+// cell state
+let fuelType = new Uint8Array(GRID_N*GRID_N);
+let fuelRemaining = new Float32Array(GRID_N*GRID_N); // 0..1
+let burning = new Float32Array(GRID_N*GRID_N);       // intensity 0..1 (0 = not burning)
+let burnedFlag = new Uint8Array(GRID_N*GRID_N);
+let structureCell = new Uint8Array(GRID_N*GRID_N);   // 1 = has structure, not yet destroyed
+let waterDrop = new Float32Array(GRID_N*GRID_N);     // wet suppression 0..1
+
+function idx(x,z){return z*GRID_N+x;}
+
+// ---------- PROCEDURAL MAP GENERATION ----------
+function noise2(x,y,seed){
+  // cheap value-noise via sines, multi-octave
+  let v=0, amp=1, freq=1, tot=0;
+  for(let o=0;o<4;o++){
+    v += amp*Math.sin((x*freq+seed)*0.13)*Math.cos((y*freq+seed*1.7)*0.11);
+    tot+=amp; amp*=0.5; freq*=2.1;
+  }
+  return v/tot;
+}
+
+function generateMap(){
+  const riverZ = Math.floor(GRID_N*0.62);
+  for(let z=0;z<GRID_N;z++){
+    for(let x=0;x<GRID_N;x++){
+      const n = noise2(x,z,7.3);
+      const n2 = noise2(x*1.7,z*1.7,44.1);
+      let t;
+      // river band (water) - a winding line
+      const riverCenter = riverZ + Math.sin(x*0.09)*6;
+      if(Math.abs(z-riverCenter) < 1.6){ t = FUEL.WATER; }
+      else if(n2 > 0.55) t = FUEL.URBAN;      // town patch
+      else if(n > 0.25) t = FUEL.FOREST;
+      else if(n > -0.15) t = FUEL.SHRUB;
+      else t = FUEL.GRASS;
+      fuelType[idx(x,z)] = t;
+      fuelRemaining[idx(x,z)] = 1.0;
+      structureCell[idx(x,z)] = (t===FUEL.URBAN && Math.random()<0.35) ? 1 : 0;
+    }
+  }
+}
+generateMap();
+
+// terrain slope field — base relief + a slope gradient driven live by the "pente" slider
+let currentSlopePct = 0; // synced from UI, -20..40 (%)
+function terrainHeight(x,z){
+  const relief = Math.sin(x*0.05)*5 + Math.cos(z*0.06)*4 + noise2(x*0.6,z*0.6,99)*3.5;
+  const gradient = (z/GRID_N) * currentSlopePct * 0.55; // visible tilt north-south
+  return relief + gradient;
+}
+
+function regenerateTerrainHeights(){
+  const posAttr2 = groundGeo.attributes.position;
+  for(let i=0;i<posAttr2.count;i++){
+    const gx = i % GRID_N, gz = Math.floor(i/GRID_N);
+    posAttr2.setY(i, terrainHeight(gx,gz));
+  }
+  posAttr2.needsUpdate = true;
+  groundGeo.computeVertexNormals();
+
+  // re-anchor trees vertically
+  treePositions.forEach((p,i)=>{
+    const wx=(p.x/GRID_N-0.5)*WORLD_SIZE, wz=(p.z/GRID_N-0.5)*WORLD_SIZE;
+    const h = terrainHeight(p.cellX,p.cellZ);
+    treeMesh.getMatrixAt(i, dummy.matrix);
+    dummy.matrix.decompose(dummy.position, dummy.quaternion, dummy.scale);
+    dummy.position.set(wx, h, wz);
+    dummy.updateMatrix();
+    treeMesh.setMatrixAt(i, dummy.matrix);
+  });
+  treeMesh.instanceMatrix.needsUpdate = true;
+
+  // re-anchor structures
+  structurePositions.forEach((p,i)=>{
+    const wx=(p.x/GRID_N-0.5)*WORLD_SIZE, wz=(p.z/GRID_N-0.5)*WORLD_SIZE;
+    const h = terrainHeight(p.x,p.z);
+    buildMesh.getMatrixAt(i, dummy.matrix);
+    dummy.matrix.decompose(dummy.position, dummy.quaternion, dummy.scale);
+    dummy.position.set(wx, h+1.5, wz);
+    dummy.updateMatrix();
+    buildMesh.setMatrixAt(i, dummy.matrix);
+  });
+  buildMesh.instanceMatrix.needsUpdate = true;
+}
+
+// ---------- THREE.JS SETUP ----------
+const container = document.getElementById('canvas-container');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x88bbee);
+scene.fog = new THREE.FogExp2(0x88bbee, 0.0028);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.5, 3000);
+camera.position.set(0, 160, 260);
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+if(renderer.outputEncoding !== undefined) renderer.outputEncoding = THREE.sRGBEncoding;
+container.appendChild(renderer.domElement);
+
+// lights
+const sun = new THREE.DirectionalLight(0xfff2dd, 1.05);
+sun.position.set(120,200,80);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024,1024);
+sun.shadow.camera.left=-260; sun.shadow.camera.right=260;
+sun.shadow.camera.top=260; sun.shadow.camera.bottom=-260;
+sun.shadow.camera.far=600;
+scene.add(sun);
+scene.add(new THREE.AmbientLight(0x8899aa, 0.55));
+
+// ---------- GROUND MESH with vertex colors ----------
+const groundGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, GRID_N-1, GRID_N-1);
+groundGeo.rotateX(-Math.PI/2);
+const posAttr = groundGeo.attributes.position;
+const colors = new Float32Array(posAttr.count*3);
+for(let i=0;i<posAttr.count;i++){
+  const gx = i % GRID_N, gz = Math.floor(i/GRID_N);
+  const wx = posAttr.getX(i), wz = posAttr.getZ(i);
+  const h = terrainHeight(gx,gz);
+  posAttr.setY(i,h);
+  const c = FUEL_COLOR[fuelType[idx(gx,gz)]];
+  colors[i*3]=c[0]; colors[i*3+1]=c[1]; colors[i*3+2]=c[2];
+}
+groundGeo.setAttribute('color', new THREE.BufferAttribute(colors,3));
+groundGeo.computeVertexNormals();
+const groundMat = new THREE.MeshStandardMaterial({vertexColors:true, roughness:1});
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.receiveShadow = true;
+scene.add(ground);
+
+function updateGroundColor(gx,gz){
+  const i = gz*GRID_N+gx;
+  const t = fuelType[i];
+  const bIntensity = burning[i];
+  let c = burnedFlag[i] ? FUEL_COLOR[FUEL.BURNED] : FUEL_COLOR[t];
+  if(bIntensity>0){
+    // blend toward orange/red while burning
+    c = [
+      c[0]*(1-bIntensity)+1.0*bIntensity,
+      c[1]*(1-bIntensity)+0.45*bIntensity,
+      c[2]*(1-bIntensity)+0.05*bIntensity
+    ];
+  }
+  const wet = waterDrop[i];
+  if(wet>0){
+    c = [c[0]*(1-wet*0.5)+0.1*wet, c[1]*(1-wet*0.5)+0.25*wet, c[2]*(1-wet*0.5)+0.5*wet];
+  }
+  colors[i*3]=c[0]; colors[i*3+1]=c[1]; colors[i*3+2]=c[2];
+}
+
+// ---------- VEGETATION INSTANCES (trees) ----------
+// Static InstancedMesh for healthy trees (fixed green, no per-instance color — always renders
+// correctly). Trees that ignite/burn are hidden here and replaced by a small pool of individual
+// Mesh objects with their own material, which is the only reliable way to vary color per-object
+// across three.js versions/drivers.
+const treeGeo = new THREE.ConeGeometry(1.4, 5, 6);
+treeGeo.translate(0,2.5,0);
+const treeMat = new THREE.MeshStandardMaterial({color:0x2f6b2a, roughness:1});
+const treePositions = [];
+for(let z=0;z<GRID_N;z++){
+  for(let x=0;x<GRID_N;x++){
+    const t = fuelType[idx(x,z)];
+    if(t===FUEL.FOREST && Math.random() < 0.85){
+      treePositions.push({x:x+(Math.random()-0.5)*0.8, z:z+(Math.random()-0.5)*0.8, cellX:x, cellZ:z});
+    } else if(t===FUEL.SHRUB && Math.random() < 0.3){
+      treePositions.push({x:x+(Math.random()-0.5)*0.8, z:z+(Math.random()-0.5)*0.8, cellX:x, cellZ:z});
+    }
+  }
+}
+const treeMesh = new THREE.InstancedMesh(treeGeo, treeMat, treePositions.length);
+treeMesh.castShadow = true;
+const dummy = new THREE.Object3D();
+const treeCellOf = [];
+const treeBaseTransform = []; // {wx,wz,h,s} per tree, kept so we can rebuild an individual mesh later
+const ZERO_SCALE = new THREE.Matrix4().makeScale(0.0001,0.0001,0.0001);
+treePositions.forEach((p,i)=>{
+  const wx = (p.x/GRID_N-0.5)*WORLD_SIZE;
+  const wz = (p.z/GRID_N-0.5)*WORLD_SIZE;
+  const h = terrainHeight(p.cellX,p.cellZ);
+  const s = 0.6+Math.random()*0.9;
+  const sy = s+Math.random()*0.7;
+  const rotY = Math.random()*Math.PI*2;
+  dummy.position.set(wx, h, wz);
+  dummy.scale.set(s,sy,s);
+  dummy.rotation.set(0,rotY,0);
+  dummy.updateMatrix();
+  treeMesh.setMatrixAt(i, dummy.matrix);
+  treeBaseTransform.push({wx,wz,h,s,sy,rotY});
+  treeCellOf.push(idx(p.cellX,p.cellZ));
+});
+treeMesh.instanceMatrix.needsUpdate = true;
+scene.add(treeMesh);
+
+// individual burning/burnt tree meshes, keyed by tree index
+const burningTreeMat = new THREE.MeshStandardMaterial({color:0xff7a2e, roughness:1});
+const burntTreeMat = new THREE.MeshStandardMaterial({color:0x110c0a, roughness:1});
+const individualTrees = new Map(); // treeIndex -> {mesh, brokenApplied}
+let treeInstanceMatrixDirty = false;
+
+function updateTreeColors(){
+  for(let i=0;i<treePositions.length;i++){
+    const cell = treeCellOf[i];
+    const b = burning[cell];
+    const isBurned = burnedFlag[cell];
+    if(b<=0.02 && !isBurned) continue; // still healthy — stays in the static green instanced pool
+
+    let entry = individualTrees.get(i);
+    if(!entry){
+      // pull this tree out of the instanced pool and give it its own mesh
+      treeMesh.setMatrixAt(i, ZERO_SCALE);
+      treeInstanceMatrixDirty = true;
+      const t = treeBaseTransform[i];
+      const mesh = new THREE.Mesh(treeGeo, burningTreeMat.clone());
+      mesh.castShadow = true;
+      mesh.position.set(t.wx, t.h, t.wz);
+      mesh.scale.set(t.s, t.sy, t.s);
+      mesh.rotation.y = t.rotY;
+      scene.add(mesh);
+      entry = {mesh, brokenApplied:false};
+      individualTrees.set(i, entry);
+    }
+
+    if(isBurned){
+      if(!entry.brokenApplied){
+        entry.brokenApplied = true;
+        const t = treeBaseTransform[i];
+        entry.mesh.material = burntTreeMat;
+        entry.mesh.scale.set(t.s*0.9, t.sy*0.4, t.s*0.9);
+        entry.mesh.rotation.x = (Math.random()-0.5)*0.9;
+        entry.mesh.rotation.z = (Math.random()-0.5)*0.9;
+      }
+    } else {
+      // still actively burning: flicker toward red as intensity rises
+      entry.mesh.material.color.setRGB(0.85+b*0.1, 0.35*(1-b)+0.12, 0.05);
+    }
+  }
+  if(treeInstanceMatrixDirty){
+    treeMesh.instanceMatrix.needsUpdate = true;
+    treeInstanceMatrixDirty = false;
+  }
+}
+
+// ---------- STRUCTURES (buildings) ----------
+// Same pattern as trees: static light-grey instanced pool for intact buildings (always renders
+// correctly), individual charred/collapsed Mesh once a building is destroyed.
+const buildGeo = new THREE.BoxGeometry(3,3,3);
+const structurePositions = [];
+for(let z=0;z<GRID_N;z++)for(let x=0;x<GRID_N;x++){
+  if(structureCell[idx(x,z)]) structurePositions.push({x,z});
+}
+const buildMat = new THREE.MeshStandardMaterial({color:0xd6d6d6, roughness:0.9});
+const buildMesh = new THREE.InstancedMesh(buildGeo, buildMat, structurePositions.length);
+buildMesh.castShadow = true;
+const structCellOf = [];
+const buildBaseTransform = [];
+structurePositions.forEach((p,i)=>{
+  const wx = (p.x/GRID_N-0.5)*WORLD_SIZE;
+  const wz = (p.z/GRID_N-0.5)*WORLD_SIZE;
+  const h = terrainHeight(p.x,p.z);
+  dummy.position.set(wx, h+1.5, wz);
+  dummy.scale.set(1,1,1);
+  dummy.rotation.set(0,0,0);
+  dummy.updateMatrix();
+  buildMesh.setMatrixAt(i, dummy.matrix);
+  buildBaseTransform.push({wx,wz,h});
+  structCellOf.push(idx(p.x,p.z));
+});
+buildMesh.instanceMatrix.needsUpdate = true;
+scene.add(buildMesh);
+let structuresDestroyedSet = new Set();
+
+const charredBuildMat = new THREE.MeshStandardMaterial({color:0x0d0b0a, roughness:1});
+function charAndCollapseBuilding(i){
+  buildMesh.setMatrixAt(i, ZERO_SCALE);
+  buildMesh.instanceMatrix.needsUpdate = true;
+  const t = buildBaseTransform[i];
+  const mesh = new THREE.Mesh(buildGeo, charredBuildMat);
+  mesh.castShadow = true;
+  // collapse: squash to a charred low rubble pile, slight random tilt
+  mesh.position.set(t.wx, t.h+0.5, t.wz);
+  mesh.scale.set(1.05, 0.32, 1.05);
+  mesh.rotation.set((Math.random()-0.5)*0.3, Math.random()*0.4, (Math.random()-0.5)*0.3);
+  scene.add(mesh);
+}
+
+// ---------- FIRE TRUCKS ----------
+// Simple low-poly truck built from primitives (grouped Mesh, not instanced — only a handful exist).
+function findNearestUrbanTo(anchorX, anchorZ){
+  let best = {x:anchorX, z:anchorZ, d:Infinity};
+  for(let z=1;z<GRID_N-1;z++)for(let x=1;x<GRID_N-1;x++){
+    if(fuelType[idx(x,z)]===FUEL.URBAN){
+      const dx=x-anchorX, dz=z-anchorZ, d=dx*dx+dz*dz;
+      if(d<best.d) best = {x,z,d};
+    }
+  }
+  return best;
+}
+// two stations, anchored near opposite corners of the map so trucks come from both sides
+const STATION_ANCHORS = [ {x:8,z:8}, {x:GRID_N-8, z:GRID_N-8} ];
+let lastStationCell = null;
+const FIRE_STATIONS = STATION_ANCHORS.map((a,si)=>{
+  let cell = findNearestUrbanTo(a.x,a.z);
+  // avoid both stations landing on the exact same cell if the map only has one urban patch
+  if(si===1 && lastStationCell && cell.x===lastStationCell.x && cell.z===lastStationCell.z){
+    cell = {x:a.x, z:a.z};
+  }
+  lastStationCell = cell;
+  const wx = (cell.x/GRID_N-0.5)*WORLD_SIZE;
+  const wz = (cell.z/GRID_N-0.5)*WORLD_SIZE;
+  const h = terrainHeight(cell.x, cell.z);
+  const marker = new THREE.Mesh(
+    new THREE.BoxGeometry(6,4,5),
+    new THREE.MeshStandardMaterial({color:0xb33030, roughness:0.8})
+  );
+  marker.position.set(wx, h+2, wz);
+  marker.castShadow = true;
+  scene.add(marker);
+  return {wx, wz, h};
+});
+
+function buildTruckMesh(){
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({color:0xd6241f, roughness:0.55, metalness:0.1});
+  const cabinMat = new THREE.MeshStandardMaterial({color:0xf2f2f2, roughness:0.5});
+  const wheelMat = new THREE.MeshStandardMaterial({color:0x1a1a1a, roughness:0.9});
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(2.0,1.1,3.6), bodyMat);
+  body.position.set(0,1.0,0.2);
+  body.castShadow = true;
+  g.add(body);
+
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.9,1.0,1.2), cabinMat);
+  cabin.position.set(0,1.35,-1.7);
+  cabin.castShadow = true;
+  g.add(cabin);
+
+  const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.85,0.85,2.4,10), bodyMat);
+  tank.rotation.z = Math.PI/2;
+  tank.position.set(0,1.7,0.6);
+  tank.castShadow = true;
+  g.add(tank);
+
+  const cannon = new THREE.Mesh(new THREE.CylinderGeometry(0.08,0.1,1.1,6), wheelMat);
+  cannon.rotation.x = Math.PI/2;
+  cannon.position.set(0,2.15,-0.6);
+  g.add(cannon);
+  g.userData.cannon = cannon;
+
+  const wheelGeo = new THREE.CylinderGeometry(0.45,0.45,0.35,10);
+  [[-1.05,0.45,1.2],[1.05,0.45,1.2],[-1.05,0.45,-1.2],[1.05,0.45,-1.2]].forEach(([x,y,z])=>{
+    const w = new THREE.Mesh(wheelGeo, wheelMat);
+    w.rotation.x = Math.PI/2;
+    w.position.set(x,y,z);
+    w.castShadow = true;
+    g.add(w);
+  });
+
+  // spray cone, hidden until actively spraying
+  const sprayMat = new THREE.MeshBasicMaterial({color:0x7fc8ff, transparent:true, opacity:0.45, depthWrite:false});
+  const spray = new THREE.Mesh(new THREE.ConeGeometry(0.7,3,8,1,true), sprayMat);
+  spray.rotation.x = Math.PI/2;
+  spray.position.set(0,2.15,-2.6);
+  spray.visible = false;
+  g.add(spray);
+  g.userData.spray = spray;
+
+  return g;
+}
+
+const TRUCKS_PER_STATION = 3;
+const TRUCK_COUNT = TRUCKS_PER_STATION * FIRE_STATIONS.length;
+const TRUCK_SPEED = 22; // world units / sec
+const SPRAY_DURATION = 9; // seconds on-site
+const SPRAY_RADIUS_CELLS = 4;
+let trucks = [];
+FIRE_STATIONS.forEach(station=>{
+  for(let i=0;i<TRUCKS_PER_STATION;i++){
+    const mesh = buildTruckMesh();
+    const spawnOffset = (i-1)*4;
+    mesh.position.set(station.wx+spawnOffset, station.h, station.wz+6);
+    scene.add(mesh);
+    trucks.push({
+      mesh, state:'idle', // idle | moving | spraying | returning
+      home: station, target:null, sprayTimer:0, heading:0
+    });
+  }
+});
+
+function availableTruckCount(){ return trucks.filter(t=>t.state==='idle').length; }
+
+function dispatchTruck(gx,gz){
+  const idle = trucks.filter(t=>t.state==='idle');
+  if(idle.length===0) return false;
+  // pick the idle truck closest to the target
+  const wx = (gx/GRID_N-0.5)*WORLD_SIZE, wz = (gz/GRID_N-0.5)*WORLD_SIZE;
+  idle.sort((a,b)=> a.mesh.position.distanceToSquared(new THREE.Vector3(wx,0,wz)) - b.mesh.position.distanceToSquared(new THREE.Vector3(wx,0,wz)));
+  const truck = idle[0];
+  truck.target = {gx,gz,wx,wz};
+  truck.state = 'moving';
+  return true;
+}
+
+function suppressAroundTruck(gx,gz,dt){
+  const R = SPRAY_RADIUS_CELLS;
+  for(let dz=-R;dz<=R;dz++)for(let dx=-R;dx<=R;dx++){
+    const nx=gx+dx, nz=gz+dz;
+    if(nx<0||nz<0||nx>=GRID_N||nz>=GRID_N) continue;
+    if(dx*dx+dz*dz>R*R) continue;
+    const ni=idx(nx,nz);
+    if(fuelType[ni]===FUEL.WATER) continue;
+    waterDrop[ni] = Math.min(1, waterDrop[ni]+0.55*dt);
+    burning[ni] = Math.max(0, burning[ni]-0.5*dt);
+    updateGroundColor(nx,nz);
+  }
+}
+
+function updateTrucks(dt){
+  for(const t of trucks){
+    if(t.state==='idle') continue;
+
+    if(t.state==='moving' || t.state==='returning'){
+      const dest = t.state==='moving' ? t.target : t.home;
+      const p = t.mesh.position;
+      const dx = dest.wx - p.x, dz = dest.wz - p.z;
+      const dist = Math.hypot(dx,dz);
+      if(dist < 1.2){
+        if(t.state==='moving'){
+          t.state = 'spraying';
+          t.sprayTimer = SPRAY_DURATION;
+          t.mesh.userData.spray.visible = true;
+        } else {
+          t.state = 'idle';
+        }
+      } else {
+        const step = Math.min(dist, TRUCK_SPEED*dt);
+        p.x += (dx/dist)*step;
+        p.z += (dz/dist)*step;
+        const gx = Math.min(GRID_N-1,Math.max(0,Math.floor((p.x/WORLD_SIZE+0.5)*GRID_N)));
+        const gz = Math.min(GRID_N-1,Math.max(0,Math.floor((p.z/WORLD_SIZE+0.5)*GRID_N)));
+        p.y = terrainHeight(gx,gz);
+        t.heading = Math.atan2(dx,dz);
+        t.mesh.rotation.y = t.heading;
+      }
+    } else if(t.state==='spraying'){
+      t.sprayTimer -= dt;
+      // gentle traverse of the cannon for a sweeping effect
+      t.mesh.userData.spray.rotation.z = Math.sin(simTime*3)*0.3;
+      suppressAroundTruck(t.target.gx, t.target.gz, dt);
+      if(t.sprayTimer<=0){
+        t.mesh.userData.spray.visible = false;
+        t.state = 'returning';
+      }
+    }
+  }
+}
+
+// ---------- CANADAIR WATER BOMBER ----------
+function buildCanadairMesh(){
+  // Built with its nose pointing along local +Z, tail along -Z — this matches the
+  // rotation.y = atan2(dirx,dirz) heading convention used below, so the model always
+  // points the way it's actually flying.
+  const g = new THREE.Group();
+  const hullMat = new THREE.MeshStandardMaterial({color:0xf2c216, roughness:0.4, metalness:0.15});
+  const redMat = new THREE.MeshStandardMaterial({color:0xd6241f, roughness:0.4, metalness:0.15});
+  const glassMat = new THREE.MeshStandardMaterial({color:0x2b3f52, roughness:0.15, metalness:0.5});
+  const propMat = new THREE.MeshStandardMaterial({color:0x2a2a2a, roughness:0.6});
+
+  // hull: flying-boat shaped fuselage, slightly wider/deeper at the belly like a real CL-415
+  const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(0.75,0.55,8.6,10), hullMat);
+  fuselage.rotation.x = Math.PI/2;
+  fuselage.position.y = 0.1;
+  fuselage.castShadow = true;
+  g.add(fuselage);
+
+  const belly = new THREE.Mesh(new THREE.BoxGeometry(1.3,0.6,5.5), hullMat);
+  belly.position.set(0,-0.55,0.2);
+  belly.castShadow = true;
+  g.add(belly);
+
+  const cockpit = new THREE.Mesh(new THREE.SphereGeometry(0.55,10,8,0,Math.PI*2,0,Math.PI*0.55), glassMat);
+  cockpit.scale.set(1,0.85,1.3);
+  cockpit.position.set(0,0.35,3.9);
+  g.add(cockpit);
+
+  // high-mounted straight wing
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(13,0.22,1.6), redMat);
+  wing.position.set(0,1.35,0.3);
+  wing.castShadow = true;
+  g.add(wing);
+  const wingStrutL = new THREE.Mesh(new THREE.BoxGeometry(0.18,1.1,0.7), hullMat);
+  wingStrutL.position.set(-1.6,0.75,0.3);
+  g.add(wingStrutL);
+  const wingStrutR = wingStrutL.clone();
+  wingStrutR.position.x = 1.6;
+  g.add(wingStrutR);
+
+  // twin engine nacelles + props, mounted under the wing like the real aircraft
+  [-4.2,4.2].forEach(x=>{
+    const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(0.42,0.42,1.7,8), hullMat);
+    nacelle.rotation.x = Math.PI/2;
+    nacelle.position.set(x,1.35,0.9);
+    nacelle.castShadow = true;
+    g.add(nacelle);
+    const prop = new THREE.Mesh(new THREE.BoxGeometry(0.08,1.6,0.08), propMat);
+    prop.position.set(x,1.35,1.8);
+    g.add(prop);
+    const prop2 = prop.clone();
+    prop2.rotation.z = Math.PI/2;
+    g.add(prop2);
+  });
+
+  // wingtip floats (small, characteristic of the CL-415 hull)
+  [-6.0,6.0].forEach(x=>{
+    const float = new THREE.Mesh(new THREE.CylinderGeometry(0.12,0.12,1.6,6), hullMat);
+    float.rotation.x = Math.PI/2;
+    float.position.set(x,0.55,0.3);
+    g.add(float);
+  });
+
+  // T-tail
+  const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.18,2.1,1.7), redMat);
+  tailFin.position.set(0,1.2,-3.9);
+  g.add(tailFin);
+  const tailPlane = new THREE.Mesh(new THREE.BoxGeometry(4.4,0.16,1.1), redMat);
+  tailPlane.position.set(0,2.2,-3.9);
+  g.add(tailPlane);
+
+  // belly doors glow briefly at drop moment, plus the water splash flash beneath
+  const bellyGlow = new THREE.Mesh(new THREE.BoxGeometry(1.1,0.15,4.2), new THREE.MeshBasicMaterial({color:0x7fc8ff, transparent:true, opacity:0}));
+  bellyGlow.position.set(0,-0.85,0.2);
+  g.add(bellyGlow);
+  g.userData.belly = bellyGlow;
+
+  return g;
+}
+
+const canadairMesh = buildCanadairMesh();
+canadairMesh.visible = false;
+scene.add(canadairMesh);
+
+const CANADAIR_ALTITUDE = 55;
+const CANADAIR_SPEED = 75; // world units / sec
+const CANADAIR_DROP_RADIUS = 6;
+let canadair = { state:'idle', start:null, end:null, target:null, hasDropped:false, dropFlash:0 };
+
+function availableCanadair(){ return canadair.state==='idle'; }
+
+function dispatchCanadair(gx,gz){
+  if(canadair.state!=='idle') return false;
+  const wx=(gx/GRID_N-0.5)*WORLD_SIZE, wz=(gz/GRID_N-0.5)*WORLD_SIZE;
+  // real water bombers make their pass into the headwind for a stable, controlled approach —
+  // so fly opposite to the direction the wind is blowing
+  const wind = windVecFromControls();
+  let dirx = -wind.dx, dirz = -wind.dz;
+  if(Math.hypot(dirx,dirz) < 0.01){ dirx = 0; dirz = -1; }
+  const overshoot = WORLD_SIZE*0.85;
+  canadair.start = {x: wx - dirx*overshoot, z: wz - dirz*overshoot};
+  canadair.end   = {x: wx + dirx*overshoot, z: wz + dirz*overshoot};
+  canadair.target = {gx,gz,wx,wz};
+  canadair.hasDropped = false;
+  canadair.dropFlash = 0;
+  canadair.state = 'flying';
+  canadairMesh.visible = true;
+  canadairMesh.position.set(canadair.start.x, CANADAIR_ALTITUDE, canadair.start.z);
+  canadairMesh.rotation.y = Math.atan2(dirx, dirz);
+  return true;
+}
+
+function updateCanadair(dt){
+  if(canadair.state!=='flying') return;
+  const p = canadairMesh.position;
+  const dx = canadair.end.x - canadair.start.x, dz = canadair.end.z - canadair.start.z;
+  const totalDist = Math.hypot(dx,dz);
+  const dirx = dx/totalDist, dirz = dz/totalDist;
+  p.x += dirx*CANADAIR_SPEED*dt;
+  p.z += dirz*CANADAIR_SPEED*dt;
+  // slight banking/bobbing for life
+  canadairMesh.rotation.z = Math.sin(simTime*1.5)*0.03;
+  canadairMesh.rotation.x = Math.sin(simTime*1.1)*0.015;
+
+  if(!canadair.hasDropped){
+    const distToTarget = Math.hypot(p.x-canadair.target.wx, p.z-canadair.target.wz);
+    if(distToTarget < CANADAIR_DROP_RADIUS){
+      dropWater(canadair.target.gx, canadair.target.gz);
+      canadair.hasDropped = true;
+      canadair.dropFlash = 0.4;
+    }
+  }
+  if(canadair.dropFlash>0){
+    canadair.dropFlash -= dt;
+    canadairMesh.userData.belly.material.opacity = Math.max(0,canadair.dropFlash/0.4)*0.8;
+  }
+
+  const distFromStart = Math.hypot(p.x-canadair.start.x, p.z-canadair.start.z);
+  if(distFromStart >= totalDist){
+    canadair.state = 'idle';
+    canadairMesh.visible = false;
+  }
+}
+const MAX_FLAMES = 2600;
+const flameGeo = new THREE.PlaneGeometry(1,1);
+function makeFlameTexture(){
+  const cv = document.createElement('canvas'); cv.width=cv.height=64;
+  const ctx = cv.getContext('2d');
+  const g = ctx.createRadialGradient(32,40,2,32,32,32);
+  g.addColorStop(0,'rgba(255,255,220,1)');
+  g.addColorStop(0.35,'rgba(255,170,40,0.9)');
+  g.addColorStop(0.7,'rgba(255,60,20,0.5)');
+  g.addColorStop(1,'rgba(255,30,10,0)');
+  ctx.fillStyle=g; ctx.fillRect(0,0,64,64);
+  return new THREE.CanvasTexture(cv);
+}
+const flameTex = makeFlameTexture();
+const flameMat = new THREE.MeshBasicMaterial({map:flameTex, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false, side:THREE.DoubleSide});
+const flameMesh = new THREE.InstancedMesh(flameGeo, flameMat, MAX_FLAMES);
+flameMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(flameMesh);
+let flameCount = 0;
+const flameDummy = new THREE.Object3D();
+
+// ---------- SMOKE (separate persistent system) ----------
+const MAX_SMOKE = 900;
+function makeSmokeTexture(){
+  const cv=document.createElement('canvas'); cv.width=cv.height=64;
+  const ctx=cv.getContext('2d');
+  const g = ctx.createRadialGradient(32,32,2,32,32,32);
+  g.addColorStop(0,'rgba(110,100,95,0.22)');
+  g.addColorStop(0.6,'rgba(80,75,70,0.10)');
+  g.addColorStop(1,'rgba(60,55,50,0)');
+  ctx.fillStyle=g; ctx.fillRect(0,0,64,64);
+  return new THREE.CanvasTexture(cv);
+}
+const smokeTex = makeSmokeTexture();
+const smokeMat = new THREE.MeshBasicMaterial({map:smokeTex, transparent:true, opacity:0.5, depthWrite:false, side:THREE.DoubleSide});
+const smokeMesh = new THREE.InstancedMesh(flameGeo, smokeMat, MAX_SMOKE);
+smokeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(smokeMesh);
+const MAX_ACTIVE_SMOKE = 260; // cap actually-spawned particles well below MAX_SMOKE so the map stays readable
+let smokeParticles = []; // {x,y,z,vy,vx,vz,life,maxLife,scale}
+
+// ---------- FIREBRANDS (embers) ----------
+let firebrands = []; // {x,y,z,vx,vy,vz,life}
+const emberGeo = new THREE.SphereGeometry(0.35,4,4);
+const emberMat = new THREE.MeshBasicMaterial({color:0xffaa33});
+const emberMesh = new THREE.InstancedMesh(emberGeo, emberMat, 300);
+emberMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(emberMesh);
+
+// ---------- AUDIO (procedural) ----------
+let audioCtx=null, crackleNode=null, windGain=null, rumbleGain=null;
+function initAudio(){
+  if(audioCtx) return;
+  audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+  // crackle: filtered noise, amplitude modulated randomly
+  const bufSize = audioCtx.sampleRate*2;
+  const buf = audioCtx.createBuffer(1,bufSize,audioCtx.sampleRate);
+  const d = buf.getChannelData(0);
+  for(let i=0;i<bufSize;i++) d[i] = (Math.random()*2-1);
+  const noiseSrc = audioCtx.createBufferSource();
+  noiseSrc.buffer = buf; noiseSrc.loop = true;
+  const bp = audioCtx.createBiquadFilter();
+  bp.type='bandpass'; bp.frequency.value=1800; bp.Q.value=0.6;
+  const crackleGain = audioCtx.createGain(); crackleGain.gain.value=0.0;
+  noiseSrc.connect(bp).connect(crackleGain).connect(audioCtx.destination);
+  noiseSrc.start();
+  crackleNode = crackleGain;
+
+  // wind: lowpass noise
+  const windSrc = audioCtx.createBufferSource();
+  windSrc.buffer = buf; windSrc.loop = true;
+  const lp = audioCtx.createBiquadFilter();
+  lp.type='lowpass'; lp.frequency.value=400;
+  windGain = audioCtx.createGain(); windGain.gain.value=0.02;
+  windSrc.connect(lp).connect(windGain).connect(audioCtx.destination);
+  windSrc.start();
+
+  // rumble for high intensity
+  const rumbleSrc = audioCtx.createBufferSource();
+  rumbleSrc.buffer = buf; rumbleSrc.loop = true;
+  const rlp = audioCtx.createBiquadFilter();
+  rlp.type='lowpass'; rlp.frequency.value=90;
+  rumbleGain = audioCtx.createGain(); rumbleGain.gain.value=0.0;
+  rumbleSrc.connect(rlp).connect(rumbleGain).connect(audioCtx.destination);
+  rumbleSrc.start();
+}
+window.addEventListener('pointerdown', initAudio, {once:true});
+
+// ---------- SIMULATION STATE ----------
+let simTime = 0;
+let phase = 'ignition'; // ignition -> spreading -> waning -> ended
+let hasIgnited = false;
+let maxIntensity = 0;
+let burnedCells = 0;
+let structuresDestroyed = 0;
+let spotFires = 0;
+let awaitingIgniteClick = false;
+let awaitingWaterClick = false;
+let awaitingTruckClick = false;
+let raycaster = new THREE.Raycaster();
+let mouseNDC = new THREE.Vector2();
+
+document.getElementById('ignite-btn').onclick = ()=>{ awaitingIgniteClick=true; awaitingWaterClick=false; awaitingTruckClick=false; };
+document.getElementById('water-btn').onclick = ()=>{ awaitingWaterClick=true; awaitingIgniteClick=false; awaitingTruckClick=false; };
+document.getElementById('truck-btn').onclick = ()=>{ awaitingTruckClick=true; awaitingIgniteClick=false; awaitingWaterClick=false; };
+
+renderer.domElement.addEventListener('click', (ev)=>{
+  mouseNDC.x = (ev.clientX/window.innerWidth)*2-1;
+  mouseNDC.y = -(ev.clientY/window.innerHeight)*2+1;
+  raycaster.setFromCamera(mouseNDC, camera);
+  const hit = raycaster.intersectObject(ground)[0];
+  if(!hit) return;
+  const gx = Math.floor((hit.point.x/WORLD_SIZE+0.5)*GRID_N);
+  const gz = Math.floor((hit.point.z/WORLD_SIZE+0.5)*GRID_N);
+  if(gx<1||gz<1||gx>=GRID_N-1||gz>=GRID_N-1) return;
+
+  if(awaitingIgniteClick){
+    igniteCell(gx,gz);
+    awaitingIgniteClick=false;
+  } else if(awaitingWaterClick){
+    dispatchCanadair(gx,gz);
+    awaitingWaterClick=false;
+  } else if(awaitingTruckClick){
+    dispatchTruck(gx,gz);
+    awaitingTruckClick=false;
+  }
+});
+
+function igniteCell(gx,gz){
+  const i = idx(gx,gz);
+  if(fuelType[i]===FUEL.WATER || fuelType[i]===FUEL.NONE) return;
+  for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
+    const nx=gx+dx, nz=gz+dz;
+    if(nx<0||nz<0||nx>=GRID_N||nz>=GRID_N) continue;
+    const ni=idx(nx,nz);
+    if(fuelType[ni]!==FUEL.WATER){ burning[ni]=0.35; }
+  }
+  hasIgnited = true;
+  if(phase==='ignition') phase='spreading';
+}
+
+function dropWater(gx,gz){
+  const R=5;
+  for(let dz=-R;dz<=R;dz++)for(let dx=-R;dx<=R;dx++){
+    const nx=gx+dx, nz=gz+dz;
+    if(nx<0||nz<0||nx>=GRID_N||nz>=GRID_N) continue;
+    if(dx*dx+dz*dz>R*R) continue;
+    const ni=idx(nx,nz);
+    waterDrop[ni] = Math.min(1, waterDrop[ni]+0.9);
+    burning[ni] *= 0.15; // suppress
+    updateGroundColor(nx,nz);
+  }
+}
+
+// ---------- ROTHERMEL-INSPIRED SPREAD ----------
+function windVecFromControls(){
+  const windKmh = parseFloat(document.getElementById('wind').value);
+  const dirDeg = parseFloat(document.getElementById('dir').value);
+  const rad = dirDeg*Math.PI/180;
+  return {
+    speed: windKmh,
+    dx: Math.sin(rad),
+    dz: -Math.cos(rad)
+  };
+}
+
+let totalFuelCells = 0;
+for(let i=0;i<GRID_N*GRID_N;i++) if(fuelType[i]!==FUEL.WATER) totalFuelCells++;
+
+function stepSimulation(dt){
+  if(phase==='ended') return;
+  const wind = windVecFromControls();
+  const humidity = parseFloat(document.getElementById('hum').value)/100; // 0..1
+  const slopePct = parseFloat(document.getElementById('slope').value)/100;
+  const fuelMoistureFactor = Math.max(0.15, 1 - humidity*1.1); // drier => higher factor
+  const windFactor = 1 + (wind.speed/40);
+  const slopeFactor = 1 + Math.max(-0.6, slopePct*1.8);
+
+  window.fireIntensityEffective = windFactor * fuelMoistureFactor * slopeFactor;
+
+  const newBurning = burning.slice();
+  let anyBurning = false;
+  let currentMaxLocalIntensity = 0;
+
+  for(let z=1;z<GRID_N-1;z++){
+    for(let x=1;x<GRID_N-1;x++){
+      const i = idx(x,z);
+      const b = burning[i];
+      if(b<=0) continue;
+      anyBurning = true;
+
+      // consume fuel
+      const consumeRate = 0.055*b*dt*window.fireIntensityEffective;
+      fuelRemaining[i] = Math.max(0, fuelRemaining[i]-consumeRate);
+
+      // local intensity estimate (Byram-like: I = H*w*r, simplified proportional model)
+      const load = FUEL_LOAD[fuelType[i]]||0;
+      const localIntensity = 300 + b*load*window.fireIntensityEffective*9000;
+      currentMaxLocalIntensity = Math.max(currentMaxLocalIntensity, localIntensity);
+
+      if(fuelRemaining[i] <= 0){
+        newBurning[i] = 0;
+        if(!burnedFlag[i]){ burnedFlag[i]=1; burnedCells++; fuelType[i]=FUEL.BURNED; }
+        updateGroundColor(x,z);
+        continue;
+      } else {
+        // grow intensity while fuel available, cap 1
+        newBurning[i] = Math.min(1, b + 0.11*dt*window.fireIntensityEffective);
+      }
+
+      // spread to neighbors — ellipse stretched downwind
+      for(let dz=-1;dz<=1;dz++){
+        for(let dx=-1;dx<=1;dx++){
+          if(dx===0&&dz===0) continue;
+          const nx=x+dx, nz=z+dz;
+          if(nx<0||nz<0||nx>=GRID_N||nz>=GRID_N) continue;
+          const ni = idx(nx,nz);
+          if(fuelType[ni]===FUEL.WATER || fuelType[ni]===FUEL.BURNED) continue;
+          if(waterDrop[ni] > 0.6) continue; // suppressed
+
+          const spreadBase = (FUEL_SPREAD[fuelType[ni]]||0);
+          if(spreadBase<=0) continue;
+
+          // direction alignment with wind => faster spread downwind
+          const dlen = Math.hypot(dx,dz);
+          const align = (dx/dlen)*wind.dx + (dz/dlen)*wind.dz; // -1..1
+          const windBoost = 1 + Math.max(0, align)*(windFactor-1)*2.2;
+          const windPenalty = 1 - Math.max(0, -align)*0.5;
+
+          const prob = 0.17*dt*b*spreadBase*fuelMoistureFactor*slopeFactor*windBoost*windPenalty*(1-waterDrop[ni]);
+          if(Math.random() < prob){
+            newBurning[ni] = Math.max(newBurning[ni], 0.3);
+          }
+        }
+      }
+
+      // structure destruction
+      if(structureCell[i] && !structuresDestroyedSet.has(i) && b>0.5 && Math.random()<0.012*dt*window.fireIntensityEffective){
+        structuresDestroyedSet.add(i);
+        structuresDestroyed++;
+        const buildingInstanceIndex = structCellOf.indexOf(i);
+        if(buildingInstanceIndex>=0) charAndCollapseBuilding(buildingInstanceIndex);
+      }
+
+      // spotting: chance to launch firebrand
+      if(b>0.6 && Math.random() < 0.004*windFactor*dt*60){
+        launchFirebrand(x,z,wind);
+      }
+    }
+  }
+  burning = newBurning;
+
+  // decay water suppression slowly
+  for(let i=0;i<waterDrop.length;i++) if(waterDrop[i]>0) waterDrop[i]=Math.max(0,waterDrop[i]-0.01*dt);
+
+  maxIntensity = Math.max(maxIntensity, currentMaxLocalIntensity);
+  window.currentMaxLocalIntensity = currentMaxLocalIntensity;
+
+  // phase transitions
+  if(hasIgnited){
+    if(phase==='spreading' && !anyBurning){
+      phase = 'waning'; // will immediately go to ended below since nothing burns
+    }
+    if(!anyBurning){
+      phase = 'ended';
+      showEndScreen();
+    } else if(phase==='ignition'){
+      phase='spreading';
+    }
+  }
+}
+
+function launchFirebrand(gx,gz,wind){
+  if(firebrands.length>250) return;
+  const wx=(gx/GRID_N-0.5)*WORLD_SIZE, wz=(gz/GRID_N-0.5)*WORLD_SIZE;
+  const h = terrainHeight(gx,gz);
+  firebrands.push({
+    x:wx,y:h+2,z:wz,
+    vx: wind.dx*8+ (Math.random()-0.5)*4,
+    vy: 6+Math.random()*6,
+    vz: wind.dz*8+ (Math.random()-0.5)*4,
+    life: 2.5+Math.random()*2
+  });
+}
+
+function updateFirebrands(dt, wind){
+  for(let k=firebrands.length-1;k>=0;k--){
+    const f = firebrands[k];
+    f.vy -= 4*dt; // gravity
+    f.x += f.vx*dt; f.y += f.vy*dt; f.z += f.vz*dt;
+    f.life -= dt;
+    const groundY = terrainHeight(
+      Math.min(GRID_N-1,Math.max(0,Math.floor((f.x/WORLD_SIZE+0.5)*GRID_N))),
+      Math.min(GRID_N-1,Math.max(0,Math.floor((f.z/WORLD_SIZE+0.5)*GRID_N)))
+    );
+    if(f.y<=groundY || f.life<=0){
+      // landing: possible spot fire
+      const gx = Math.min(GRID_N-1,Math.max(0,Math.floor((f.x/WORLD_SIZE+0.5)*GRID_N)));
+      const gz = Math.min(GRID_N-1,Math.max(0,Math.floor((f.z/WORLD_SIZE+0.5)*GRID_N)));
+      const i = idx(gx,gz);
+      if(fuelType[i]!==FUEL.WATER && fuelType[i]!==FUEL.BURNED && fuelRemaining[i]>0.3 && Math.random()<0.35 && waterDrop[i]<0.5){
+        burning[i] = Math.max(burning[i],0.3);
+        spotFires++;
+      }
+      firebrands.splice(k,1);
+    }
+  }
+  // render embers
+  let n = Math.min(firebrands.length, 300);
+  for(let i=0;i<n;i++){
+    const f = firebrands[i];
+    dummy.position.set(f.x,f.y,f.z);
+    dummy.scale.set(1,1,1); dummy.rotation.set(0,0,0);
+    dummy.updateMatrix();
+    emberMesh.setMatrixAt(i, dummy.matrix);
+  }
+  emberMesh.count = n;
+  emberMesh.instanceMatrix.needsUpdate = true;
+}
+
+// ---------- VISUAL UPDATE: flames from burning cells ----------
+function updateFlameVisuals(t){
+  let count=0;
+  for(let z=1;z<GRID_N-1 && count<MAX_FLAMES-6;z++){
+    for(let x=1;x<GRID_N-1 && count<MAX_FLAMES-6;x++){
+      const i = idx(x,z);
+      const b = burning[i];
+      if(b<=0.02) continue;
+      const wx=(x/GRID_N-0.5)*WORLD_SIZE, wz=(z/GRID_N-0.5)*WORLD_SIZE;
+      const h = terrainHeight(x,z);
+      const nFlamesHere = 1 + Math.floor(b*2.2);
+      for(let f=0; f<nFlamesHere && count<MAX_FLAMES; f++){
+        const jitter = 1.3;
+        const fx = wx + (Math.sin(t*6+i*3.1+f)*jitter);
+        const fz = wz + (Math.cos(t*5+i*2.3+f)*jitter);
+        const flick = 0.75+0.35*Math.sin(t*20+i+f*3);
+        const sz = (1.6+b*2.4)*flick;
+        flameDummy.position.set(fx, h+sz*0.5, fz);
+        flameDummy.scale.set(sz, sz*1.4, sz);
+        flameDummy.rotation.set(0, Math.atan2(camera.position.x-fx, camera.position.z-fz), 0);
+        flameDummy.updateMatrix();
+        flameMesh.setMatrixAt(count, flameDummy.matrix);
+        count++;
+      }
+      // occasionally sync ground color update for burning cells (cheap throttle)
+      if(((x+z+Math.floor(t*4))%7)===0) updateGroundColor(x,z);
+    }
+  }
+  flameMesh.count = count;
+  flameMesh.instanceMatrix.needsUpdate = true;
+  flameCount = count;
+}
+
+// ---------- SMOKE UPDATE ----------
+let smokeSpawnAccumulator = 0;
+function spawnSmoke(wind, dt){
+  if(flameCount===0) return;
+  if(smokeParticles.length>=MAX_ACTIVE_SMOKE) return;
+  // spawn on a throttled cadence rather than every frame, and only from a handful of hottest cells
+  smokeSpawnAccumulator += dt;
+  if(smokeSpawnAccumulator < 0.12) return;
+  smokeSpawnAccumulator = 0;
+  const nSpawn = Math.min(2, Math.max(1, Math.floor(flameCount/180)));
+  for(let s=0;s<nSpawn;s++){
+    let tries=0, gx,gz,i;
+    do{
+      gx = 1+Math.floor(Math.random()*(GRID_N-2));
+      gz = 1+Math.floor(Math.random()*(GRID_N-2));
+      i = idx(gx,gz);
+      tries++;
+    } while(burning[i]<=0.15 && tries<15);
+    if(burning[i]<=0.15) continue;
+    const wx=(gx/GRID_N-0.5)*WORLD_SIZE, wz=(gz/GRID_N-0.5)*WORLD_SIZE;
+    const h = terrainHeight(gx,gz);
+    smokeParticles.push({
+      x:wx,y:h+2,z:wz,
+      vx: wind.dx*4+(Math.random()-0.5)*1.5,
+      vy: 5+Math.random()*2.5,
+      vz: wind.dz*4+(Math.random()-0.5)*1.5,
+      life:0, maxLife: 5+Math.random()*3,
+      scale: 2.4+Math.random()*2
+    });
+  }
+}
+function updateSmoke(dt){
+  for(let k=smokeParticles.length-1;k>=0;k--){
+    const p = smokeParticles[k];
+    p.life += dt;
+    p.x += p.vx*dt; p.y += p.vy*dt; p.z += p.vz*dt;
+    p.vy *= 0.98;
+    if(p.life>=p.maxLife) smokeParticles.splice(k,1);
+  }
+  const n = Math.min(smokeParticles.length, MAX_SMOKE);
+  for(let i=0;i<n;i++){
+    const p = smokeParticles[i];
+    const t = p.life/p.maxLife;
+    const grow = 1 + t*2.2;
+    dummy.position.set(p.x,p.y,p.z);
+    dummy.scale.set(p.scale*grow, p.scale*grow, p.scale*grow);
+    dummy.rotation.set(0, p.life*0.3, 0);
+    dummy.updateMatrix();
+    smokeMesh.setMatrixAt(i, dummy.matrix);
+  }
+  smokeMesh.count = n;
+  smokeMesh.instanceMatrix.needsUpdate = true;
+}
+
+// ---------- LIGHTING / SKY REACTION ----------
+function updateAtmosphere(){
+  const smokeDensity = Math.min(1, smokeParticles.length / MAX_ACTIVE_SMOKE * 0.9);
+  const intensity = Math.min(1, (window.currentMaxLocalIntensity||0)/9000);
+  const skyBase = new THREE.Color(0x88bbee);
+  const skySmoky = new THREE.Color(0x9a897c);
+  const mixed = skyBase.clone().lerp(skySmoky, smokeDensity*0.35);
+  scene.background = mixed;
+  scene.fog.color = mixed;
+  scene.fog.density = 0.0028 + smokeDensity*0.0018;
+  sun.intensity = 1.05 - smokeDensity*0.2;
+  sun.color.setHex(0xfff2dd);
+  if(intensity>0.15){
+    sun.color.lerp(new THREE.Color(0xffaa55), Math.min(1,intensity));
+  }
+}
+
+// ---------- MINIMAP ----------
+const mm = document.getElementById('minimap');
+const mmCtx = mm.getContext('2d');
+function drawMinimap(){
+  const w = mm.width, h = mm.height;
+  const img = mmCtx.createImageData(w,h);
+  for(let py=0;py<h;py++){
+    for(let px=0;px<w;px++){
+      const gx = Math.floor(px/w*GRID_N);
+      const gz = Math.floor(py/h*GRID_N);
+      const i = idx(gx,gz);
+      let c;
+      if(burning[i]>0.05) c=[255, 140-Math.floor(burning[i]*100), 30];
+      else { c = FUEL_COLOR[fuelType[i]].map(v=>Math.floor(v*255)); }
+      const o = (py*w+px)*4;
+      img.data[o]=c[0]; img.data[o+1]=c[1]; img.data[o+2]=c[2]; img.data[o+3]=255;
+    }
+  }
+  mmCtx.putImageData(img,0,0);
+}
+
+// ---------- UI WIRES ----------
+const windEl=document.getElementById('wind'), dirEl=document.getElementById('dir'),
+      humEl=document.getElementById('hum'), slopeEl=document.getElementById('slope');
+
+const CARDINALS = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+function cardinalFor(deg){
+  return CARDINALS[Math.round(deg/22.5)%16];
+}
+const compassCv = document.getElementById('wind-compass');
+const compassCtx = compassCv.getContext('2d');
+function drawCompass(deg){
+  const w=56,h=56,cx=28,cy=28,r=24;
+  compassCtx.clearRect(0,0,w,h);
+  compassCtx.strokeStyle='rgba(255,255,255,0.3)';
+  compassCtx.beginPath(); compassCtx.arc(cx,cy,r,0,Math.PI*2); compassCtx.stroke();
+  compassCtx.fillStyle='#999'; compassCtx.font='9px Arial'; compassCtx.textAlign='center';
+  compassCtx.fillText('N',cx,cy-r+9);
+  const rad = deg*Math.PI/180;
+  const tipX = cx+Math.sin(rad)*r*0.85, tipY = cy-Math.cos(rad)*r*0.85;
+  const backX = cx-Math.sin(rad)*r*0.4, backY = cy+Math.cos(rad)*r*0.4;
+  const leftX = cx+Math.sin(rad-2.6)*6, leftY = cy-Math.cos(rad-2.6)*6;
+  const rightX = cx+Math.sin(rad+2.6)*6, rightY = cy-Math.cos(rad+2.6)*6;
+  compassCtx.fillStyle='#ff8c3d';
+  compassCtx.beginPath();
+  compassCtx.moveTo(tipX,tipY); compassCtx.lineTo(leftX,leftY); compassCtx.lineTo(backX,backY); compassCtx.lineTo(rightX,rightY);
+  compassCtx.closePath(); compassCtx.fill();
+}
+
+function syncLabels(){
+  document.getElementById('v-wind').textContent = windEl.value+' km/h';
+  document.getElementById('v-dir').textContent = dirEl.value+'° ('+cardinalFor(+dirEl.value)+')';
+  document.getElementById('v-hum').textContent = humEl.value+'%';
+  document.getElementById('v-slope').textContent = slopeEl.value+'%';
+  drawCompass(+dirEl.value);
+}
+[windEl,dirEl,humEl].forEach(e=>e.addEventListener('input',syncLabels));
+slopeEl.addEventListener('input', ()=>{
+  currentSlopePct = parseFloat(slopeEl.value);
+  regenerateTerrainHeights();
+  syncLabels();
+});
+currentSlopePct = parseFloat(slopeEl.value);
+syncLabels();
+
+function formatTime(s){
+  const m=Math.floor(s/60), sec=Math.floor(s%60);
+  return String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');
+}
+
+function updateHUD(){
+  document.getElementById('stat-phase').textContent = {
+    ignition:'Ignition', spreading:'Propagation active', waning:'Extinction', ended:'Terminé'
+  }[phase];
+  document.getElementById('phase-badge').textContent = {
+    ignition:'IGNITION', spreading:'PROPAGATION', waning:'EXTINCTION', ended:'TERMINÉ'
+  }[phase];
+  document.getElementById('phase-badge').style.background = {
+    ignition:'rgba(120,120,120,0.4)', spreading:'rgba(255,90,30,0.55)',
+    waning:'rgba(255,180,60,0.4)', ended:'rgba(90,90,90,0.5)'
+  }[phase];
+
+  const haBurned = (burnedCells / (GRID_N*GRID_N)) * (WORLD_SIZE*WORLD_SIZE/10000);
+  document.getElementById('stat-area').textContent = haBurned.toFixed(1)+' ha';
+  document.getElementById('stat-structures').textContent = structuresDestroyed;
+  document.getElementById('stat-spots').textContent = spotFires;
+  document.getElementById('stat-time').textContent = formatTime(simTime);
+  const fuelPct = Math.max(0, 100 - (burnedCells/totalFuelCells*100));
+  document.getElementById('stat-fuel').textContent = fuelPct.toFixed(0)+'%';
+
+  const curI = window.currentMaxLocalIntensity||0;
+  document.getElementById('stat-intensity').textContent = Math.round(curI)+' kW/m';
+  const pct = Math.min(100, curI/12000*100);
+  document.getElementById('intensity-fill').style.width = pct+'%';
+
+  document.getElementById('stat-trucks').textContent = availableTruckCount()+'/'+TRUCK_COUNT;
+  const canadairEl = document.getElementById('stat-canadair');
+  if(canadairEl) canadairEl.textContent = availableCanadair() ? 'Disponible' : 'En vol';
+}
+
+function showEndScreen(){
+  document.getElementById('end-intensity').textContent = Math.round(maxIntensity)+' kW/m';
+  const haBurned = (burnedCells / (GRID_N*GRID_N)) * (WORLD_SIZE*WORLD_SIZE/10000);
+  document.getElementById('end-area').textContent = haBurned.toFixed(1)+' ha';
+  document.getElementById('end-structures').textContent = structuresDestroyed;
+  document.getElementById('end-time').textContent = formatTime(simTime);
+  document.getElementById('endscreen').style.display='flex';
+}
+
+// ---------- CAMERA ORBIT (simple manual controls) ----------
+let camAngle = 0.4, camElev = 0.55, camDist = 300;
+let isDragging=false, lastX=0,lastY=0;
+renderer.domElement.addEventListener('mousedown', e=>{isDragging=true;lastX=e.clientX;lastY=e.clientY;});
+window.addEventListener('mouseup', ()=>isDragging=false);
+window.addEventListener('mousemove', e=>{
+  if(!isDragging) return;
+  camAngle -= (e.clientX-lastX)*0.005;
+  camElev = Math.max(0.15, Math.min(1.4, camElev + (e.clientY-lastY)*0.004));
+  lastX=e.clientX; lastY=e.clientY;
+});
+renderer.domElement.addEventListener('wheel', e=>{
+  camDist = Math.max(60, Math.min(600, camDist + e.deltaY*0.4));
+});
+function updateCamera(){
+  const x = Math.sin(camAngle)*Math.cos(camElev)*camDist;
+  const z = Math.cos(camAngle)*Math.cos(camElev)*camDist;
+  const y = Math.sin(camElev)*camDist + 20;
+  camera.position.set(x,y,z);
+  camera.lookAt(0,10,0);
+}
+
+// ---------- MAIN LOOP ----------
+let last = performance.now();
+function animate(now){
+  requestAnimationFrame(animate);
+  let dt = (now-last)/1000; last=now;
+  dt = Math.min(dt, 0.05);
+  if(phase!=='ended') simTime += dt;
+
+  const wind = windVecFromControls();
+  updateTrucks(dt);
+  updateCanadair(dt);
+
+  if(phase!=='ended'){
+    stepSimulation(dt);
+    updateFirebrands(dt, wind);
+    updateFlameVisuals(simTime);
+    updateTreeColors();
+    spawnSmoke(wind, dt);
+    updateSmoke(dt);
+    updateAtmosphere();
+  }
+
+  groundGeo.attributes.color.needsUpdate = true;
+
+  // audio reaction
+  if(audioCtx){
+    const intensity = Math.min(1,(window.currentMaxLocalIntensity||0)/9000);
+    crackleNode.gain.value = 0.04+intensity*0.12;
+    windGain.gain.value = 0.01+ (wind.speed/90)*0.05;
+    rumbleGain.gain.value = intensity>0.5 ? (intensity-0.5)*0.3 : 0;
+  }
+
+  updateCamera();
+  updateHUD();
+  if(Math.floor(simTime*4)%2===0) drawMinimap();
+
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(animate);
+
+window.addEventListener('resize', ()=>{
+  camera.aspect = window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// initial full ground color upload
+groundGeo.attributes.color.needsUpdate = true;
+</script>
+</body>
+</html>
